@@ -61,18 +61,154 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
 
-function readStorage<T>(key: string, fallback: T): T {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function sanitizeCartItem(raw: unknown): CartItem | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    !isNonEmptyString(raw.dishId) ||
+    !isNonEmptyString(raw.restaurantId) ||
+    !isNonEmptyString(raw.restaurantSlug) ||
+    !isNonEmptyString(raw.restaurantName) ||
+    !isNonEmptyString(raw.name) ||
+    !isFiniteNumber(raw.price) ||
+    raw.price < 0 ||
+    !isFiniteNumber(raw.quantity) ||
+    raw.quantity < 1
+  ) {
+    return null;
+  }
+
+  return {
+    dishId: raw.dishId,
+    restaurantId: raw.restaurantId,
+    restaurantSlug: raw.restaurantSlug,
+    restaurantName: raw.restaurantName,
+    name: raw.name,
+    price: raw.price,
+    isVeg: Boolean(raw.isVeg),
+    category: typeof raw.category === 'string' ? raw.category : 'Menu',
+    quantity: Math.floor(raw.quantity),
+  };
+}
+
+function sanitizeCart(raw: unknown): CartItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(sanitizeCartItem).filter((item): item is CartItem => item !== null);
+}
+
+function sanitizeOrder(raw: unknown): Order | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    !isNonEmptyString(raw.id) ||
+    !isFiniteNumber(raw.placedAt) ||
+    !isNonEmptyString(raw.restaurantId) ||
+    !isNonEmptyString(raw.restaurantSlug) ||
+    !isNonEmptyString(raw.restaurantName)
+  ) {
+    return null;
+  }
+
+  const items = sanitizeCart(raw.items);
+  if (items.length === 0) return null;
+
+  if (!isPlainObject(raw.customer) || !isPlainObject(raw.pricing)) {
+    return null;
+  }
+
+  const customer = raw.customer;
+  const pricing = raw.pricing;
+  if (
+    !isFiniteNumber(pricing.subtotal) ||
+    !isFiniteNumber(pricing.discount) ||
+    !isFiniteNumber(pricing.deliveryFee) ||
+    !isFiniteNumber(pricing.taxes) ||
+    !isFiniteNumber(pricing.total)
+  ) {
+    return null;
+  }
+
+  const paymentMethod: PaymentMethod =
+    raw.paymentMethod === 'online_demo' ? 'online_demo' : 'cod';
+
+  return {
+    id: raw.id,
+    placedAt: raw.placedAt,
+    restaurantId: raw.restaurantId,
+    restaurantSlug: raw.restaurantSlug,
+    restaurantName: raw.restaurantName,
+    items,
+    customer: {
+      fullName: typeof customer.fullName === 'string' ? customer.fullName : 'Guest',
+      phone: typeof customer.phone === 'string' ? customer.phone : '',
+      address: typeof customer.address === 'string' ? customer.address : '',
+      area: typeof customer.area === 'string' ? customer.area : '',
+      pincode: typeof customer.pincode === 'string' ? customer.pincode : '',
+      instructions: typeof customer.instructions === 'string' ? customer.instructions : '',
+    },
+    paymentMethod,
+    paymentReference:
+      typeof raw.paymentReference === 'string' ? raw.paymentReference : undefined,
+    cookingNote: typeof raw.cookingNote === 'string' ? raw.cookingNote : '',
+    pricing: {
+      subtotal: pricing.subtotal,
+      discount: pricing.discount,
+      couponCode: typeof pricing.couponCode === 'string' ? pricing.couponCode : null,
+      deliveryFee: pricing.deliveryFee,
+      taxes: pricing.taxes,
+      total: pricing.total,
+    },
+    cancelledAt: isFiniteNumber(raw.cancelledAt) ? raw.cancelledAt : undefined,
+    cancellationReason:
+      typeof raw.cancellationReason === 'string' ? raw.cancellationReason : undefined,
+  };
+}
+
+function sanitizeOrders(raw: unknown): Order[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(sanitizeOrder).filter((order): order is Order => order !== null);
+}
+
+function sanitizeCoupon(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim().toUpperCase() : null;
+}
+
+function sanitizeNote(raw: unknown): string {
+  return typeof raw === 'string' ? raw.slice(0, 200) : '';
+}
+
+function readStorage<T>(key: string, fallback: T, sanitize: (raw: unknown) => T): T {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return fallback;
+    }
     const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    if (raw === null) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    return sanitize(parsed);
   } catch {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore cleanup errors in restricted browsing contexts
+    }
     return fallback;
   }
 }
 
 function writeStorage<T>(key: string, value: T): void {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore storage quota errors in restricted browsing contexts
@@ -80,13 +216,17 @@ function writeStorage<T>(key: string, value: T): void {
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [cart, setCart] = useState<CartItem[]>(() => readStorage<CartItem[]>(CART_STORAGE_KEY, []));
-  const [orders, setOrders] = useState<Order[]>(() => readStorage<Order[]>(ORDERS_STORAGE_KEY, []));
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    readStorage<CartItem[]>(CART_STORAGE_KEY, [], sanitizeCart)
+  );
+  const [orders, setOrders] = useState<Order[]>(() =>
+    readStorage<Order[]>(ORDERS_STORAGE_KEY, [], sanitizeOrders)
+  );
   const [couponCode, setCouponCode] = useState<string | null>(() =>
-    readStorage<string | null>(COUPON_STORAGE_KEY, null)
+    readStorage<string | null>(COUPON_STORAGE_KEY, null, sanitizeCoupon)
   );
   const [cookingNote, setCookingNoteState] = useState<string>(() =>
-    readStorage<string>(NOTE_STORAGE_KEY, '')
+    readStorage<string>(NOTE_STORAGE_KEY, '', sanitizeNote)
   );
   const [toast, setToast] = useState<ToastState | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchState | null>(null);

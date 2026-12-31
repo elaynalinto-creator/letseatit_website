@@ -51,7 +51,8 @@ export const CANCELLATION_REASONS = [
 ];
 
 export function formatINR(amount: number): string {
-  return `₹${Math.round(amount).toLocaleString('en-IN')}`;
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `₹${Math.round(safe).toLocaleString('en-IN')}`;
 }
 
 export function calculatePricing(
@@ -145,13 +146,17 @@ export function generateOrderId(): string {
 }
 
 export function formatDateTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) {
+    return 'Date unavailable';
+  }
   return new Intl.DateTimeFormat('en-IN', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-  }).format(new Date(timestamp));
+  }).format(date);
 }
 
 export function formatCountdown(seconds: number): string {
