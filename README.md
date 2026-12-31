@@ -59,11 +59,11 @@ npm run lint
 
 This project is pre-configured for GitHub Pages:
 
-- `vite.config.ts` sets `base: '/lets-eat-it/'`.
+- `vite.config.ts` sets `base: '/letseatit_website/'`.
 - `src/App.tsx` uses `HashRouter` so nested routes refresh cleanly on static hosting.
 - `.github/workflows/deploy.yml` runs automatically on push to `main` (and via manual `workflow_dispatch`), installs dependencies, builds `dist/`, and deploys using the official GitHub Pages actions.
 
 To enable deployment on GitHub:
-1. Push this repository to a GitHub repository named `lets-eat-it` (or update `base` in `vite.config.ts` to match your repo name).
+1. Push this repository to `letseatit_website` (live URL: `https://elaynalinto-creator.github.io/letseatit_website/`).
 2. In your repository, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 3. Push to `main` or run the **Deploy to GitHub Pages** workflow manually from the **Actions** tab.
